@@ -1,0 +1,20 @@
+ADM - Export button layout correction
+27 November 2026
+
+Reported issue: Confirm & Export could disappear.
+Code inspection: export was packed after variable-height content inside a
+fixed-height review panel, allowing it to be clipped when space ran out.
+
+Changes:
+- Export now sits in a fixed bottom action bar, reserved before the workspace.
+- The review panel has a vertical scrollbar for smaller windows.
+- Window sizing respects the available screen height and width.
+- The action is numbered 5, following Detect red line (step 4).
+- Existing approval, measurement validation and export logic are unchanged.
+
+Status: implemented; not launched or tested, at the user's request.
+User verification: reopen ADM, detect a line, shrink/maximise the window,
+scroll the review panel and confirm that export remains visible and works.
+A grey export button before a valid measurement is expected, not a fault.
+
+Previous source: adm_app.before_export_layout_fix.py

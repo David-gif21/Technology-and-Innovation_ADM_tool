@@ -1,0 +1,49 @@
+ADM - First image-review application
+
+Double-click Start ADM.cmd to open the application.
+This launcher uses the Python runtime already installed on this computer.
+Keep the Application folder inside ADM prototype beside the packages folder.
+
+GETTING STARTED
+ADM opens with an empty frame labelled Step 1: Upload your plan.
+Click the frame or Upload plan to choose your image.
+Set the scale using a known dimension, mark the original centreline,
+then detect and review the red revision before exporting.
+
+USING YOUR OWN IMAGE
+Click Upload image and choose a flat colour scan. Include a known dimension.
+Use one red line for the proposed centreline, parallel to the existing wall.
+The detector supports one continuous or almost-continuous straight stroke.
+If several lines are found, choose the intended one in Detected candidates.
+If detection fails, use Correct line manually and click two target points.
+Manual correction is recorded as manual in the exported file.
+Esc cancels point selection. Reset marks clears calibration and interpretation.
+Changing the dimension or original line requires a new detection and review.
+
+CURRENT CAPABILITY
+The application exports a standalone .dyn graph with the measured distance embedded.
+Open this file from Dynamo in Revit 2026. Keep Manual mode, then Run.
+Select your straight test wall, choose direction A or B, and review before confirming.
+The graph asks for direction on every run. Repeating a completed move requires
+explicit confirmation of a NEW additional movement from its current position.
+Use a saved separate non-workshared test model, as with your previous graph.
+
+ALREADY HAVE A JSON FILE?
+Restart ADM, then File > Convert saved JSON to Dynamo. Choose your saved ADM
+measurement and save the .dyn file. No repeat measurement is needed.
+The JSON export option is still available in the save dialog.
+
+The new export has not been run in ADM or Revit; you will test it yourself.
+
+IMPLEMENTATION
+Python/Tkinter interface, Pillow image display, OpenCV HSV colour filtering,
+connected red-stroke candidates, fitted orientation and median perpendicular
+offset. The interpreted target is parallel to the marked original centreline.
+Marks more than 8 degrees away from parallel require correction.
+This first implementation uses stroke fitting rather than Hough line segments.
+
+TESTING
+The included tests cover known offsets, thick strokes, multiple candidates,
+invalid scales, blank inputs, export data, image/display coordinates and
+invalidation of the previous interpretation when inputs change.
+

@@ -1,0 +1,63 @@
+{
+  "Nodes": [
+    {
+      "Id": "0794356dd7724735a47ea854997afbe3",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Code": "import clr, json, os, math\nclr.AddReference('RevitAPI')\nclr.AddReference('RevitAPIUI')\nclr.AddReference('RevitServices')\nfrom Autodesk.Revit.DB import Wall, Line, XYZ, ElementTransformUtils, Transaction, TransactionStatus, UnitUtils, UnitTypeId\nfrom Autodesk.Revit.UI import TaskDialog, TaskDialogCommonButtons, TaskDialogResult, TaskDialogCommandLinkId\nfrom Autodesk.Revit.UI.Selection import ObjectType\nfrom RevitServices.Persistence import DocumentManager\nfrom RevitServices.Transactions import TransactionManager\n\nfrom System import Array, Object\nfrom System.Reflection import BindingFlags\n\ndef show_dialog(dialog):\n    # Explicitly invoke the parameterless instance method. CPython3 can\n    # otherwise resolve TaskDialog.Show to a static overload.\n    return dialog.GetType().InvokeMember(\n        \"Show\", BindingFlags.Public | BindingFlags.Instance | BindingFlags.InvokeMethod,\n        None, dialog, Array[Object]([]))\n\ndef point(p):\n    return [p.X, p.Y, p.Z]\n\ndef matches(curve, ends):\n    current = [curve.GetEndPoint(0), curve.GetEndPoint(1)]\n    target = [XYZ(*p) for p in ends]\n    return (all(current[i].DistanceTo(target[i]) < 0.0001 for i in range(2)) or\n            all(current[i].DistanceTo(target[1-i]) < 0.0001 for i in range(2)))\n\ndef prepare_move(model_path, wall_id, curve, vector, previous):\n    completed = False\n    if previous is not None:\n        if previous['model_path'] != model_path or previous['wall_unique_id'] != wall_id:\n            raise ValueError('This saved test record belongs to a different model or wall.')\n        completed = matches(curve, previous['target'])\n        if not completed and not matches(curve, previous['start']):\n            raise ValueError('The wall has changed outside this test. Use a new test wall.')\n    # Always derive the proposed target from the direction chosen in this run.\n    record = {'model_path': model_path, 'wall_unique_id': wall_id,\n              'start': [point(curve.GetEndPoint(i)) for i in range(2)],\n              'target': [point(curve.GetEndPoint(i).Add(vector)) for i in range(2)],\n              'vector': point(vector)}\n    return record, completed\n\ndef run():\n    doc = DocumentManager.Instance.CurrentDBDocument\n    uidoc = DocumentManager.Instance.CurrentUIApplication.ActiveUIDocument\n    if doc.IsFamilyDocument or not doc.PathName or doc.IsWorkshared:\n        raise ValueError('Use a saved, separate, non-workshared project for this first test.')\n    TaskDialog.Show('ADM - first wall test', 'Next, select one straight test wall in Revit. The proposed movement is __ADM_DISTANCE__ mm. You will review the direction before applying it.')\n    ref = uidoc.Selection.PickObject(ObjectType.Element, 'ADM: select one straight test partition')\n    wall = doc.GetElement(ref.ElementId)\n    if not isinstance(wall, Wall):\n        raise ValueError('Please run again and select a wall.')\n    curve = wall.Location.Curve\n    if not isinstance(curve, Line) or wall.Pinned or wall.GroupId.Value != -1:\n        raise ValueError('Use a straight, unpinned wall outside a group.')\n    if abs(curve.Direction.Z) > 0.001:\n        raise ValueError('Use a wall with a horizontal location line.')\n    folder = os.path.join(os.environ['LOCALAPPDATA'], 'ADM', 'FirstWallTest')\n    os.makedirs(folder, exist_ok=True)\n    record_path = os.path.join(folder, wall.UniqueId + '.json')\n    previous = None\n    if os.path.exists(record_path):\n        with open(record_path) as f:\n            previous = json.load(f)\n\n    direction = curve.Direction\n    normal = XYZ(-direction.Y, direction.X, 0).Normalize()\n    distance = UnitUtils.ConvertToInternalUnits(__ADM_DISTANCE__, UnitTypeId.Millimeters)\n    dialog = TaskDialog('ADM - choose a direction')\n    dialog.MainInstruction = 'Choose the __ADM_DISTANCE__ mm movement direction'\n    dialog.MainContent = 'Direction A changes model X by {:.1f} mm and Y by {:.1f} mm. Direction B reverses it.'.format(normal.X*__ADM_DISTANCE__, normal.Y*__ADM_DISTANCE__)\n    dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, 'Direction A')\n    dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, 'Direction B')\n    dialog.CommonButtons = TaskDialogCommonButtons.Cancel\n    result = show_dialog(dialog)\n    if result not in [TaskDialogResult.CommandLink1, TaskDialogResult.CommandLink2]:\n        return 'Cancelled before applying.'\n    sign = 1 if result == TaskDialogResult.CommandLink1 else -1\n    vector = normal.Multiply(distance*sign)\n    record, completed = prepare_move(doc.PathName, wall.UniqueId, curve, vector, previous)\n    preview = TaskDialog('ADM - review before applying')\n    preview.MainInstruction = 'Start a NEW __ADM_DISTANCE__ mm move from the current position?' if completed else 'Move the selected wall by __ADM_DISTANCE__ mm?'\n    preview.MainContent = 'Proposed change in model coordinates:\\nX: {:.1f} mm\\nY: {:.1f} mm\\n\\nYes applies the move. No cancels.'.format(vector.X*304.8, vector.Y*304.8)\n    if completed:\n        preview.MainContent = 'The previous move is already complete. Yes explicitly starts an additional move using the direction selected now.\\n\\n' + preview.MainContent\n    preview.CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No\n    preview.DefaultButton = TaskDialogResult.No\n    if show_dialog(preview) != TaskDialogResult.Yes:\n        return 'Cancelled before applying.'\n    # Persist only after explicit confirmation, including confirmation of any new move.\n    temp_path = record_path + '.tmp'\n    with open(temp_path, 'w') as f:\n        json.dump(record, f)\n    os.replace(temp_path, record_path)\n    TransactionManager.Instance.ForceCloseTransaction()\n    transaction = Transaction(doc, 'ADM first test - move wall __ADM_DISTANCE__ mm')\n    transaction.Start()\n    try:\n        ElementTransformUtils.MoveElement(doc, wall.Id, vector)\n        doc.Regenerate()\n        if not matches(wall.Location.Curve, record['target']):\n            raise ValueError('The resulting wall position differs from the approved target.')\n        if transaction.Commit() != TransactionStatus.Committed:\n            raise ValueError('Revit did not commit the wall movement.')\n    except:\n        if transaction.GetStatus() == TransactionStatus.Started:\n            transaction.RollBack()\n        raise\n    return 'Moved and verified: __ADM_DISTANCE__ mm. Wall ID {}'.format(wall.Id.Value)\n\ntry:\n    OUT = run()\n    TaskDialog.Show('ADM - result', str(OUT))\nexcept Exception as error:\n    OUT = 'Stopped: ' + str(error)\n    TaskDialog.Show('ADM - result', OUT)\n",
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Replication": "Disabled",
+      "Outputs": [
+        {
+          "KeepListStructure": false,
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "Description": "Result",
+          "Id": "f67b2686f7374b438f80fd7bfc87e9a4",
+          "UseLevels": false,
+          "Name": "OUT"
+        }
+      ],
+      "NodeType": "PythonScriptNode",
+      "Description": "Revit 2026. Manual run. Select one test wall and review a __ADM_DISTANCE__ mm move. Numeric preview, persistent repeat protection.",
+      "Inputs": []
+    }
+  ],
+  "Uuid": "78473bd5-8ffd-4ca6-9027-bd3de19e331c",
+  "Bindings": [],
+  "Name": "ADM - Step 1 - Direction choice v3",
+  "View": {
+    "NodeViews": [
+      {
+        "Excluded": false,
+        "Y": 200,
+        "Id": "0794356dd7724735a47ea854997afbe3",
+        "X": 200,
+        "IsSetAsOutput": false,
+        "IsSetAsInput": false,
+        "Name": "Run to select a wall and review a __ADM_DISTANCE__ mm move"
+      }
+    ],
+    "Y": 0,
+    "Dynamo": {
+      "IsVisibleInDynamoLibrary": true,
+      "RunPeriod": "1000",
+      "ScaleFactor": 1,
+      "RunType": "Manual",
+      "HasRunWithoutCrash": false,
+      "Version": "3.4.0"
+    },
+    "Zoom": 1,
+    "X": 0
+  },
+  "Inputs": [],
+  "Connectors": [],
+  "IsCustomNode": false,
+  "Description": "Revit 2026. Manual run. Select one test wall and review a __ADM_DISTANCE__ mm move. Numeric preview, persistent repeat protection.",
+  "NodeLibraryDependencies": [],
+  "Outputs": [],
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Dependencies": []
+}
